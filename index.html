@@ -9546,6 +9546,19 @@ function wizPseudoTrip() {
     partyMembers: (d.partyMembers||[]).filter(function(m){ return m && m.name && m.name.trim(); }),
     partySize: parseInt(d.partySize) || 2 };
 }
+const CRUISE_TRAVEL_FOOD = 15; // $/person on cruise-only travel days (ship meals are included)
+function wizTravelFood() {
+  const d = S.wizard.data, cd = wizCruiseDates();
+  const pty = Math.max(1, (d.partyMembers||[]).filter(m=>m&&m.name&&m.name.trim()).length || parseInt(d.partySize) || 2);
+  let days = 0;
+  if (d.startDate && d.endDate) {
+    for (let x = new Date(d.startDate+'T00:00:00'); x <= new Date(d.endDate+'T00:00:00'); x.setDate(x.getDate()+1)) {
+      const iso = x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
+      if (cruiseDayTypeFor(iso, cd.s, cd.e) === 'travel') days++;
+    }
+  }
+  return { days, pty, total: days * CRUISE_TRAVEL_FOOD * pty };
+}
 function wizCruiseBudgetItems() {
   return [
     {emoji:'🚢', name:'Cruise Fare',                amount:5000, checked:true},
@@ -9555,6 +9568,7 @@ function wizCruiseBudgetItems() {
     {emoji:'🚙', name:'Transportation 2 (home)',    amount:200,  checked:true},
     {emoji:'💵', name:'Crew Gratuities',            amount:0,    checked:true,  liveSource:'gratuity'},
     {emoji:'🍸', name:'Drinks / Bar Tab',           amount:0,    checked:true,  liveSource:'drinks'},
+    {emoji:'🍔', name:'Travel-Day Food',            amount:0,    checked:true,  liveSource:'travelfood'},
     {emoji:'🍷', name:'Palo / Remy',                amount:200,  checked:false},
     {emoji:'🏝️', name:'Port Adventures',            amount:600,  checked:true},
     {emoji:'📸', name:'Ship Photos',                amount:300,  checked:true},
@@ -12806,7 +12820,8 @@ function buildWiz5() {
   const items = S.wizard.data.budgetItems;
   // Cruise calculators: gratuities + drinks follow party / nights live
   const _wcc = cruiseCalc(wizPseudoTrip());
-  items.forEach(it=>{ if(it.liveSource==='gratuity') it.amount=_wcc.tipTotal; if(it.liveSource==='drinks') it.amount=_wcc.drinkTotal; });
+  const _wtf = wizTravelFood();
+  items.forEach(it=>{ if(it.liveSource==='gratuity') it.amount=_wcc.tipTotal; if(it.liveSource==='drinks') it.amount=_wcc.drinkTotal; if(it.liveSource==='travelfood') it.amount=_wtf.total; });
   // Filter: hide cruise-only items if no cruise
   const visible = items.map((item,i)=>({item,i})).filter(({item})=>!item.cruiseOnly||hasCruise);
   const total = visible.filter(({item})=>item.checked).reduce((s,{item})=>s+(item.amount||0),0);
@@ -12843,8 +12858,8 @@ function buildWiz5() {
              border:2px solid ${item.checked?'#d0d0f0':'#eee'};">
           <input type="checkbox" ${item.checked?'checked':''} onchange="wizToggleCat(${i},this.checked)">
           <span style="font-size:17px;">${item.emoji}</span>
-          <span style="flex:1;font-weight:700;font-size:13px;">${item.name}${item.cruiseOnly&&!isCruiseOnly?` <span style="font-size:10px;color:#2563eb;font-weight:500;">🚢 cruise</span>`:''}${item.liveSource==='gratuity'||item.liveSource==='drinks'?`<div style="font-size:10.5px;color:#2563eb;font-weight:600;">🧮 ${item.liveSource==='gratuity'?_wcc.nights+' nights × $'+_wcc.tipRate+' × '+_wcc.guests+' guest'+(_wcc.guests===1?'':'s'):_wcc.nights+' nights × $'+_wcc.drinkRate+' × '+_wcc.adults+' adult'+(_wcc.adults===1?'':'s')}</div>`:''}</span>
-          ${item.liveSource==='gratuity'||item.liveSource==='drinks'
+          <span style="flex:1;font-weight:700;font-size:13px;">${item.name}${item.cruiseOnly&&!isCruiseOnly?` <span style="font-size:10px;color:#2563eb;font-weight:500;">🚢 cruise</span>`:''}${item.liveSource==='travelfood'?`<div style="font-size:10.5px;color:#2563eb;font-weight:600;">🧮 ${_wtf.days} travel day${_wtf.days===1?'':'s'} × $${CRUISE_TRAVEL_FOOD} × ${_wtf.pty} ${_wtf.pty===1?'person':'people'}</div>`:''}${item.liveSource==='gratuity'||item.liveSource==='drinks'?`<div style="font-size:10.5px;color:#2563eb;font-weight:600;">🧮 ${item.liveSource==='gratuity'?_wcc.nights+' nights × $'+_wcc.tipRate+' × '+_wcc.guests+' guest'+(_wcc.guests===1?'':'s'):_wcc.nights+' nights × $'+_wcc.drinkRate+' × '+_wcc.adults+' adult'+(_wcc.adults===1?'':'s')}</div>`:''}</span>
+          ${item.liveSource==='gratuity'||item.liveSource==='drinks'||item.liveSource==='travelfood'
             ? `<span style="width:85px;text-align:right;font-size:13px;font-weight:800;color:#1e40af;">$${(item.amount||0).toLocaleString()}</span>`
             : `<input type="number" value="${item.amount}" min="0" ${item.checked?'':'disabled'}
                  onchange="wizUpdCat(${i},parseInt(this.value)||0)"
@@ -13934,6 +13949,8 @@ function createTrip() {
   };
   if (isCruiseOnly) {
     newTrip.parks = newTrip.parks.map(d=>({...d, park: cruiseDayTypeFor(d.date, cStart, cEnd)}));
+    newTrip.mealRates = { breakfast:0, lunch:CRUISE_TRAVEL_FOOD, dinner:0, snacks:0 };
+    newTrip.mealRatesMode = 'perperson'; newTrip.diningStyle = 'custom';
     newTrip.transportation.ground.option = 'Uber / Lyft';
     newTrip.transportation.groundReturn.option = 'Uber / Lyft';
   }
@@ -14621,7 +14638,7 @@ render=function(){
 window.addEventListener('beforeunload',function(){if(SYNC.debounce){clearTimeout(SYNC.debounce);syncPushNow();}});
 
 // ═══ SELF-UPDATE CHECK ═══
-var SKIPPER_BUILD="2026-12-13-CRUISEONLY";
+var SKIPPER_BUILD="2026-12-13-TRAVELFOOD";
 function checkForUpdate(){
   try{
     fetch(location.pathname+'?u='+Date.now(),{cache:'no-store'}).then(function(r){return r.text();}).then(function(txt){
