@@ -471,7 +471,7 @@ input[type=checkbox]{width:auto;accent-color:#1a1a5e;width:16px;height:16px;curs
 <style>@keyframes sppulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
 #skipper-splash.sp-hide{opacity:0;pointer-events:none}</style>
 <div id="app"></div>
-<div id="ver-badge" title="Version: Brown Rubber Ducky" style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 4px);right:9px;z-index:99998;opacity:.55;pointer-events:none;line-height:0;"><svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="13" cy="16" rx="8" ry="5.2" fill="#8b5a2b"/><path d="M20 16 q3 -1 3.2 1 q-1.6 1.2 -3.2 0.6 z" fill="#8b5a2b"/><circle cx="8.5" cy="9.5" r="4.6" fill="#8b5a2b"/><path d="M4.2 9.2 q-3 0.3 -3.2 1.4 q1.6 1.2 3.4 0.4 z" fill="#F7A81B"/><circle cx="8.2" cy="8.4" r="0.95" fill="#2b2b2b"/></svg></div>
+<div id="ver-badge" title="Version: Teal Rubber Ducky" style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 4px);right:9px;z-index:99998;opacity:.55;pointer-events:none;line-height:0;"><svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="13" cy="16" rx="8" ry="5.2" fill="#0d9488"/><path d="M20 16 q3 -1 3.2 1 q-1.6 1.2 -3.2 0.6 z" fill="#0d9488"/><circle cx="8.5" cy="9.5" r="4.6" fill="#0d9488"/><path d="M4.2 9.2 q-3 0.3 -3.2 1.4 q1.6 1.2 3.4 0.4 z" fill="#F7A81B"/><circle cx="8.2" cy="8.4" r="0.95" fill="#2b2b2b"/></svg></div>
 <div id="print-root"></div>
 <div id="sync-modal-root"></div>
 
@@ -1452,7 +1452,10 @@ function migrateAllTrips() {
     if (t.hotelLocked === undefined) t.hotelLocked = false;
     if (t.transportLocked === undefined) t.transportLocked = false;
     // Inject LL/Premier Access budget category if missing (for existing trips)
-    if (t.tripType === 'wdw' && t.budget && t.budget.categories) {
+    if (t.cruise && t.budget && t.budget.categories) {
+      t.budget.categories.forEach(function(c){ if(!c.liveSource && /cruise line tips|crew gratuit/i.test(c.name||'')) c.liveSource='gratuity'; });
+    }
+    if (t.tripType === 'wdw' && !t.cruiseOnly && t.budget && t.budget.categories) {
       const hasLL = t.budget.categories.some(function(c){ return c.liveSource==='ll' || (c.name||'').toLowerCase().includes('lightning'); });
       if (!hasLL) {
         t.budget.categories.splice(3, 0, { id:uid(), emoji:'⚡', name:'Lightning Lane', budgeted:400, spent:0, transactions:[], liveSource:'ll' });
@@ -1936,7 +1939,7 @@ function buildApp() {
     <div class="nav-tabs">
       ${[['today','&#127968;','Today'],['itinerary','&#128197;','Itinerary'],['budget','&#128176;','Budget'],['logistics','&#129523;','Logistics'],['packing','&#128230;','Packing']].filter(function(tb){return !S.companion || tb[0]!=='budget';}).concat(t.cruise?[['fishext','&#128031;','Fish Ext']]:[]).map(function(tb){
         return '<button class="nav-tab' + (S.tab===tb[0]?' active':'') + '" onclick="setTab(\'' + tb[0] + '\')">' + tb[1] + ' ' + tb[2] + '</button>';
-      }).join('') + '<button class="nav-tab" onclick="fwOpen()">&#127860; F&amp;W</button>'}
+      }).join('') + (t.cruiseOnly?'':'<button class="nav-tab" onclick="fwOpen()">&#127860; F&amp;W</button>')}
     </div>
     ${S.companion?`<div class="guest-banner">👁 Guest view — browse everything; you can edit your own Packing and Fish Extender. <button onclick="companionExit()" style="background:none;border:none;color:#4f46e5;font-weight:800;font-size:11.5px;cursor:pointer;text-decoration:underline;font-family:inherit;">Exit</button></div>`:''}
     <div class="main-content${S.companion && S.tab!=='fishext' && S.tab!=='packing'?' companion-ro':''}">${buildTabContent(t)}</div>
@@ -5735,6 +5738,16 @@ function buildSetupChecklist(t) {
 function resolveActual(cat, t) {
   const name = (cat.name || '').toLowerCase();
 
+  // -- CRUISE CALCULATORS: crew gratuities + drinks --
+  if (cat.liveSource === 'gratuity' || cat.liveSource === 'drinks') {
+    const cc = cruiseCalc(t);
+    if (!cc.nights) return { actual: null, label: 'Set cruise dates', source: 'cruisecalc', isLive: false, breakdown: '' };
+    const g = cat.liveSource === 'gratuity', sym = curSym(t);
+    const lbl = g ? cc.nights+' nights × '+sym+cc.tipRate+' × '+cc.guests+' guest'+(cc.guests===1?'':'s')
+                  : cc.nights+' nights × '+sym+cc.drinkRate+' × '+cc.adults+' adult'+(cc.adults===1?'':'s');
+    return { actual: g ? cc.tipTotal : cc.drinkTotal, label: 'Cruise calculator', source: 'cruisecalc', isLive: true, breakdown: '🧮 '+lbl };
+  }
+
   // -- FOOD: always driven by calcTripFoodCost --
   if (name.includes('food') || name.includes('meal') || name.includes('dining')) {
     const live = calcTripFoodCost(t);
@@ -6008,6 +6021,7 @@ function buildBudget(t) {
       <span style="font-size:18px;">🔗</span>
       <span><strong>Live data connected</strong> — some categories are now pulling real costs from your trip planning. Rows marked <strong>Live</strong> show actual amounts; others still use your budget estimates.</span>
     </div>` : ''}
+    ${t.cruise?buildCruiseCalcCard(t):''}
     <div class="card">
       <div class="card-header">💰 Budget Tracker</div>
       <div class="bpills">
@@ -8408,7 +8422,7 @@ function buildParks(t) {
   const isFirstTime   = Object.values(counts).reduce((a,b)=>a+b,0) === 0;
 
   return `
-    ${isFirstTime ? `<div class="tab-hint"><span class="th-icon">💡</span><div><strong>Itinerary</strong> — For each day of your trip, choose which park you'll visit using the dropdown. Then expand the day to plan meals and ${t.tripType==='dlp'?'Premier Access':'Lightning Lane'} selections. Lock a day when it's finalized.</div></div>` : ''}
+    ${isFirstTime && !t.cruiseOnly ? `<div class="tab-hint"><span class="th-icon">💡</span><div><strong>Itinerary</strong> — For each day of your trip, choose which park you'll visit using the dropdown. Then expand the day to plan meals and ${t.tripType==='dlp'?'Premier Access':'Lightning Lane'} selections. Lock a day when it's finalized.</div></div>` : ''}
     <div class="card">
       <div class="card-header" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
         <span>🗓️ Daily Itinerary</span>
@@ -8449,9 +8463,9 @@ function buildParks(t) {
             🚢 Cruise ×${cruiseDays}
           </div>` : ''}
         
-        <div style="background:#f0fdf4;border-radius:9px;padding:5px 13px;font-size:12px;font-weight:800;color:#16a34a;">
+        ${t.cruiseOnly?'':`<div style="background:#f0fdf4;border-radius:9px;padding:5px 13px;font-size:12px;font-weight:800;color:#16a34a;">
           🎢 ${grandTotal % 1 === 0 ? grandTotal : grandTotal.toFixed(1)} park day${grandTotal!==1?'s':''}${hasHalfDays?' <span style="font-size:10px;font-weight:600;color:#6b7280;">(*hops & events = ½ day)</span>':''}
-        </div>
+        </div>`}
         ${hasUnassigned?`
           <div style="background:#fff7ed;border-radius:9px;padding:5px 13px;font-size:12px;font-weight:800;color:#c2410c;">
             ⚠️ ${t.parks.filter(d=>d.park==='unassigned').length} unassigned
@@ -8646,8 +8660,8 @@ function buildDayRow(day, i, t, parkOpts) {
         </div>
       </div>
       ${dayPartyBanner(day, t)}
-      ${parkHopsHtml}
-      ${extrasHtml}
+      ${t.cruiseOnly?'':parkHopsHtml}
+      ${t.cruiseOnly?'':extrasHtml}
       ${(()=>{
         var acts = getDayActivities(t, day.date);
         if (!acts.length) return '';
@@ -9363,6 +9377,236 @@ function isCruiseDay(day, t) {
   return day.date >= t.cruiseStartDate && day.date <= t.cruiseEndDate;
 }
 
+// ═══ CRUISE-ONLY TRIPS · ADULT/KID · CRUISE CALCULATORS (build 2026-12-13-CRUISEONLY) ═══
+// Default day type for a cruise-only trip: embark / sea / disembark inside the sailing, travel outside it.
+function cruiseDayTypeFor(date, cs, ce) {
+  if (!date || !cs || !ce || date < cs || date > ce) return 'travel';
+  if (date === cs) return 'dcl-embark';
+  if (date === ce) return 'dcl-disembark';
+  return 'dcl-sea';
+}
+// Settings: change sail/return date; on a cruise-only trip re-fit only the days that no longer match
+function setCruiseDate(field, val) {
+  const t = trip(); const updates = {[field]: val};
+  if (t.cruiseOnly) {
+    const cs = field==='cruiseStartDate' ? val : t.cruiseStartDate;
+    const ce = field==='cruiseEndDate'   ? val : t.cruiseEndDate;
+    updates.parks = (t.parks||[]).map(function(d){
+      const want = cruiseDayTypeFor(d.date, cs, ce);
+      const isDcl = String(d.park||'').indexOf('dcl-')===0;
+      if (want==='travel') return isDcl ? {...d, park:'travel'} : d;
+      if (!isDcl) return {...d, park:want};
+      if (want==='dcl-embark' || want==='dcl-disembark') return d.park===want ? d : {...d, park:want};
+      if (d.park==='dcl-embark' || d.park==='dcl-disembark') return {...d, park:want};
+      return d; // keep the user's sea / port choice
+    });
+  }
+  patchTrip(updates); render();
+}
+function cruiseNights(t) {
+  if (!t || !t.cruiseStartDate || !t.cruiseEndDate) return 0;
+  return Math.max(0, Math.round((new Date(t.cruiseEndDate+'T00:00:00') - new Date(t.cruiseStartDate+'T00:00:00'))/86400000));
+}
+function _parseDob(s) {
+  s = String(s||'').trim(); let m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+  if (m) { let y = +m[3]; if (y < 100) y += (y > (new Date().getFullYear()%100) ? 1900 : 2000); return new Date(y, +m[1]-1, +m[2]); }
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return new Date(+m[1], +m[2]-1, +m[3]);
+  return null;
+}
+function memberAgeAt(t, m, iso) {
+  if (!m || !m.id) return null;
+  const info = ((t && t.personalInfo) || {})[m.id] || {};
+  const dob = _parseDob(info.dob); if (!dob || isNaN(dob)) return null;
+  const r = iso ? new Date(iso+'T00:00:00') : new Date();
+  let a = r.getFullYear() - dob.getFullYear();
+  if (r.getMonth() < dob.getMonth() || (r.getMonth()===dob.getMonth() && r.getDate() < dob.getDate())) a--;
+  return a;
+}
+// Adult = 21+ (drinking age on US sailings). Your tap wins; else date of birth; else Adult.
+function memberIsAdult(t, m) {
+  if (!m) return true;
+  if (m.ageGroup === 'kid') return false;
+  if (m.ageGroup === 'adult') return true;
+  const a = memberAgeAt(t, m, (t && (t.cruiseStartDate || t.startDate)) || '');
+  return a === null ? true : a >= 21;
+}
+function memberAgeTip(t, m) {
+  if (m.ageGroup) return 'Set by you. Tap to switch. Adults (21+) count toward drinks.';
+  const a = memberAgeAt(t, m, t.cruiseStartDate || t.startDate);
+  if (a !== null) return 'Age '+a+' on sail date (from date of birth). Tap to switch.';
+  return 'Defaults to Adult. Tap to mark as a kid.';
+}
+function toggleMemberAge(id) {
+  const t = trip();
+  const partyMembers = (t.partyMembers||[]).map(function(m){ return m.id===id ? {...m, ageGroup: memberIsAdult(t,m) ? 'kid' : 'adult'} : m; });
+  patchTrip({partyMembers}); render();
+}
+// nights × rate × guests (gratuities) and nights × rate × adults (drinks); any value can be overridden in t.cruiseCalc
+function cruiseCalc(t) {
+  const c = (t && t.cruiseCalc) || {};
+  const num = function(v, d){ return (v===undefined || v===null || v==='') ? d : (Number(v)||0); };
+  const mem = ((t && t.partyMembers) || []).filter(function(m){ return m && String(m.name||'').trim(); });
+  const nightsAuto = cruiseNights(t);
+  const guestsAuto = mem.length || (t && t.partySize) || 1;
+  const adultsAuto = mem.length ? mem.filter(function(m){ return memberIsAdult(t, m); }).length : guestsAuto;
+  const nights = num(c.nights, nightsAuto), guests = num(c.guests, guestsAuto), adults = num(c.adults, adultsAuto);
+  const tipRate = num(c.tipRate, 16), drinkRate = num(c.drinkRate, 40);
+  const r2 = function(n){ return Math.round(n*100)/100; };
+  return { nights, nightsAuto, guests, guestsAuto, adults, adultsAuto, tipRate, drinkRate,
+    tipPer: r2(nights*tipRate), tipTotal: r2(nights*tipRate*guests),
+    drinkPer: r2(nights*drinkRate), drinkTotal: r2(nights*drinkRate*adults) };
+}
+function setCruiseCalc(key, val) {
+  const t = trip(); const cc = {...(t.cruiseCalc||{})};
+  if (val === '' || val === null || val === undefined) delete cc[key];
+  else cc[key] = Math.max(0, parseFloat(val)||0);
+  patchTrip({cruiseCalc: cc}); render();
+}
+function addCruiseCalcCat(kind) {
+  const t = trip(); const cats = [...(((t.budget||{}).categories)||[])];
+  if (cats.some(function(c){ return c.liveSource===kind; })) return;
+  const cc = cruiseCalc(t), g = kind==='gratuity';
+  cats.push({ id:uid(), emoji: g?'💵':'🍸', name: g?'Crew Gratuities':'Drinks / Bar Tab', budgeted: g?cc.tipTotal:cc.drinkTotal,
+    spent:0, transactions:[], dueDate:'', accountedFor:false, liveSource:kind });
+  patchTrip({budget:{...(t.budget||{}), categories:cats}}); render();
+}
+function buildCruiseCalcCard(t) {
+  const cc = cruiseCalc(t), c = t.cruiseCalc || {}, sym = curSym(t);
+  const cats = ((t.budget||{}).categories) || [];
+  const money = function(n){ return sym + (Math.round(n*100)/100).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2}); };
+  const inp = function(key, label, auto, prefix){
+    const v = (c[key]!==undefined && c[key]!==null && c[key]!=='') ? c[key] : '';
+    return '<label style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:90px;">'
+      + '<span style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">'+label+'</span>'
+      + '<span style="display:flex;align-items:center;gap:3px;">'+(prefix?'<span style="font-size:13px;color:#64748b;font-weight:700;">'+prefix+'</span>':'')
+      + '<input type="number" min="0" step="any" inputmode="decimal" value="'+v+'" placeholder="'+auto+'" onchange="setCruiseCalc(\''+key+'\',this.value)" '
+      + 'style="width:100%;padding:6px 8px;border:1.5px solid '+(v!==''?'#2563eb':'#e2e8f0')+';border-radius:7px;font-family:inherit;font-size:13px;font-weight:700;color:#1a1a2e;"></span>'
+      + (v!==''?'<span style="font-size:10px;color:#2563eb;cursor:pointer;font-weight:700;" onclick="setCruiseCalc(\''+key+'\',\'\')">↺ back to auto ('+auto+')</span>':'<span style="font-size:10px;color:#94a3b8;">auto</span>')
+      + '</label>';
+  };
+  const panel = function(kind, icon, title, total, per, perLbl, formula, inputs){
+    const hasCat = cats.some(function(x){ return x.liveSource===kind; });
+    return '<div style="flex:1;min-width:250px;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:11px;padding:12px 14px;">'
+      + '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">'
+      +   '<span style="font-size:13px;font-weight:900;color:#1a1a5e;">'+icon+' '+title+'</span>'
+      +   '<span style="font-size:20px;font-weight:900;color:#1e40af;">'+money(total)+'</span></div>'
+      + '<div style="font-size:11.5px;color:#475569;margin:2px 0 8px;">'+formula+' · <b>'+money(per)+'</b> '+perLbl+'</div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'+inputs+'</div>'
+      + (hasCat ? '<div style="font-size:10.5px;color:#15803d;font-weight:700;margin-top:7px;">🔗 Feeds the '+title+' budget line</div>'
+                : '<button onclick="addCruiseCalcCat(\''+kind+'\')" style="margin-top:8px;background:#1a1a5e;color:#FFD700;border:none;border-radius:7px;padding:6px 12px;font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;">＋ Add to budget</button>')
+      + '</div>';
+  };
+  const members = (t.partyMembers||[]).filter(function(m){ return m && String(m.name||'').trim(); });
+  const chips = members.map(function(m){
+    const ad = memberIsAdult(t, m);
+    return '<button onclick="toggleMemberAge(\''+m.id+'\')" title="'+esc(memberAgeTip(t,m))+'" style="padding:4px 10px;border-radius:14px;border:1.5px solid '+(ad?'#c7d2fe':'#fcd34d')+';background:'+(ad?'#eef2ff':'#fffbeb')+';color:'+(ad?'#3730a3':'#92400e')+';font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;">'
+      + (m.emoji||'🧑')+' '+esc(m.name)+' · '+(ad?'Adult':'Kid')+'</button>';
+  }).join('');
+  const pl = function(n, w){ return n+' '+w+(n===1?'':'s'); };
+  return '<div class="card">'
+    + '<div class="card-header" style="justify-content:space-between;flex-wrap:wrap;gap:6px;"><span>🧮 Cruise Calculators</span>'
+    +   '<span style="font-size:11.5px;color:#64748b;font-weight:700;">'+(cc.nightsAuto?pl(cc.nightsAuto,'night')+' from your sail dates':'Set sail dates in Settings')+'</span></div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    +   panel('gratuity','💵','Crew Gratuities', cc.tipTotal, cc.tipPer, 'per guest',
+          pl(cc.nights,'night')+' × '+money(cc.tipRate)+' × '+pl(cc.guests,'guest'),
+          inp('tipRate','Per guest / night', 16, sym) + inp('guests','Guests', cc.guestsAuto, ''))
+    +   panel('drinks','🍸','Drinks / Bar Tab', cc.drinkTotal, cc.drinkPer, 'per adult',
+          pl(cc.nights,'night')+' × '+money(cc.drinkRate)+' × '+pl(cc.adults,'adult'),
+          inp('drinkRate','Per adult / night', 40, sym) + inp('adults','Adults (21+)', cc.adultsAuto, ''))
+    + '</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">'
+    +   '<div style="max-width:160px;flex:0 0 160px;display:flex;">'+inp('nights','Nights', cc.nightsAuto, '')+'</div>'
+    +   (members.length ? '<div style="flex:1;min-width:220px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px;">Who\'s an adult? (tap to switch)</div><div style="display:flex;gap:5px;flex-wrap:wrap;">'+chips+'</div></div>'
+                        : '<div style="font-size:11.5px;color:#94a3b8;">Add party members in Settings to count guests and adults automatically.</div>')
+    + '</div>'
+    + '<div style="font-size:10.5px;color:#94a3b8;margin-top:8px;">Bar and spa charges onboard come with an automatic 18% service charge, so build that into the per-adult rate.</div>'
+    + '</div>';
+}
+
+// --- Wizard helpers for cruise-only trips ---
+function wizSetDest(d) {
+  const prev = S.wizard.data.destination;
+  S.wizard.data.destination = d; S.wizard.data.name = ''; S.wizard.data.budgetItems = null;
+  if (d === 'cruise') S.wizard.data.cruise = true;
+  else if (prev === 'cruise') S.wizard.data.cruise = false;
+  render();
+}
+function wizToggleAge(i) {
+  const m = (S.wizard.data.partyMembers||[])[i]; if (!m) return;
+  m.ageGroup = m.ageGroup === 'kid' ? 'adult' : 'kid'; render();
+}
+function wizCruiseDates() {
+  const d = S.wizard.data, sailing = d.destination === 'cruise' || d.cruise;
+  return { s: d.cruiseStartDate || (sailing ? d.startDate : '') || '', e: d.cruiseEndDate || (sailing ? d.endDate : '') || '' };
+}
+function wizPseudoTrip() {
+  const d = S.wizard.data, cd = wizCruiseDates();
+  return { cruiseStartDate: cd.s, cruiseEndDate: cd.e, startDate: d.startDate,
+    partyMembers: (d.partyMembers||[]).filter(function(m){ return m && m.name && m.name.trim(); }),
+    partySize: parseInt(d.partySize) || 2 };
+}
+function wizCruiseBudgetItems() {
+  return [
+    {emoji:'🚢', name:'Cruise Fare',                amount:5000, checked:true},
+    {emoji:'✈️', name:'Flights',                    amount:1500, checked:true},
+    {emoji:'🏨', name:'Pre-Cruise Hotel',           amount:250,  checked:true},
+    {emoji:'🚗', name:'Transportation 1 (to port)', amount:200,  checked:true},
+    {emoji:'🚙', name:'Transportation 2 (home)',    amount:200,  checked:true},
+    {emoji:'💵', name:'Crew Gratuities',            amount:0,    checked:true,  liveSource:'gratuity'},
+    {emoji:'🍸', name:'Drinks / Bar Tab',           amount:0,    checked:true,  liveSource:'drinks'},
+    {emoji:'🍷', name:'Palo / Remy',                amount:200,  checked:false},
+    {emoji:'🏝️', name:'Port Adventures',            amount:600,  checked:true},
+    {emoji:'📸', name:'Ship Photos',                amount:300,  checked:true},
+    {emoji:'🐟', name:'Fish Extender Gifts',        amount:150,  checked:true},
+    {emoji:'🛍️', name:'Merchandise / Souvenirs',    amount:250,  checked:true},
+    {emoji:'💆', name:'Spa',                        amount:250,  checked:false},
+    {emoji:'💸', name:'Cash Tips',                  amount:100,  checked:true},
+    {emoji:'🛡️', name:'Travel Insurance',           amount:300,  checked:false},
+    {emoji:'🐾', name:'Pet Sitter',                 amount:0,    checked:false},
+    {emoji:'🎭', name:'Extras',                     amount:200,  checked:true},
+  ];
+}
+function buildWiz3Cruise() {
+  const d = S.wizard.data, cd = wizCruiseDates();
+  const nights = cd.s && cd.e ? Math.round((new Date(cd.e+'T00:00:00') - new Date(cd.s+'T00:00:00'))/86400000) : 0;
+  const st = d.castawayStatus || 'First Timer';
+  return `
+    <div class="modal-h">🚢 Your Sailing</div>
+    <div class="modal-sub">Which ship, and when do you sail?</div>
+    <div class="fg"><label class="lbl">🚢 Which Ship?</label>
+      <select onchange="S.wizard.data.cruiseShip=this.value"
+        style="width:100%;padding:9px 11px;border:2px solid #e4e4f0;border-radius:8px;font-family:inherit;font-size:13px;color:#1a1a2e;outline:none;">
+        <option value="">— Select your ship —</option>
+        ${DCL_SHIPS.map(s=>`<option value="${s}" ${d.cruiseShip===s?'selected':''}>${s}</option>`).join('')}
+      </select>
+    </div>
+    <div class="form-row">
+      <div class="fg"><label class="lbl">⚓ Sail Date</label>
+        <input type="date" value="${cd.s}" min="${d.startDate||''}" max="${d.endDate||''}"
+          onchange="S.wizard.data.cruiseStartDate=this.value;render()"></div>
+      <div class="fg"><label class="lbl">🏁 Return Date</label>
+        <input type="date" value="${cd.e}" min="${cd.s||d.startDate||''}" max="${d.endDate||''}"
+          onchange="S.wizard.data.cruiseEndDate=this.value;render()"></div>
+    </div>
+    ${nights>0?`<div style="background:#0b3b5e;border-radius:12px;padding:12px;text-align:center;margin-bottom:12px;">
+      <div style="color:#bae6fd;font-size:20px;font-weight:900;">${nights} night${nights!==1?'s':''} at sea</div>
+      <div style="color:#7dd3fc;font-size:11.5px;margin-top:2px;">Days before or after the sailing become travel days.</div>
+    </div>`:''}
+    <div style="background:#fef3c7;border-radius:10px;padding:12px 14px;">
+      <div style="font-size:13px;font-weight:700;color:#92400e;margin-bottom:8px;">🪸 Castaway Club Status</div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;">
+        ${Object.entries(CASTAWAY_LEVELS).map(([key,lv])=>`
+          <button onclick="S.wizard.data.castawayStatus='${key}';render()"
+            style="padding:7px 13px;border-radius:9px;border:2px solid ${st===key?lv.color:'#e4e4f0'};background:${st===key?lv.color+'22':'#fff'};
+                   font-family:inherit;font-size:12px;font-weight:800;color:${st===key?lv.color:'#555'};cursor:pointer;">
+            ${lv.emoji} ${lv.label}
+            <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:1px;">${lv.activities} days advance</div>
+          </button>`).join('')}
+      </div>
+    </div>`;
+}
+
 const DCL_SHIPS = ['Disney Magic','Disney Wonder','Disney Dream','Disney Fantasy','Disney Wish','Disney Treasure','Disney Adventure'];
 
 const DCL_PARK_OPTS = [
@@ -10070,7 +10314,7 @@ function buildMilestones(t) {
   if (!start) return milestones;
 
   // -- WDW-specific ------------------------------
-  if (t.tripType === 'wdw') {
+  if (t.tripType === 'wdw' && !t.cruiseOnly) {
     // ADR window: 60 days before check-in for resort guests
     const adr = new Date(start); adr.setDate(adr.getDate() - 60);
     addDate('🍽️ ADR Dining Reservations Open', adr, '🍽️',
@@ -12037,8 +12281,8 @@ function buildSettings(t) {
         <div class="fg"><label class="lbl">End Date</label>
           ${buildDP('dp-trip-end',t.endDate,"updateDates('endDate',this.value)")}</div>
       </div>
-      <div class="fg"><label class="lbl">Park Days</label>
-        <input type="number" value="${t.parkDays}" min="0" max="30" onchange="updateParkDaysCount(parseInt(this.value)||0)"></div>
+      ${t.cruiseOnly?'':`<div class="fg"><label class="lbl">Park Days</label>
+        <input type="number" value="${t.parkDays}" min="0" max="30" onchange="updateParkDaysCount(parseInt(this.value)||0)"></div>`}
     </div>
 
     <div class="card">
@@ -12063,6 +12307,7 @@ function buildSettings(t) {
             <input type="text" value="${esc(m.name)}" placeholder="${i===0?'Trip organizer':'Guest name'}"
               onchange="updPartyMember(${i},this.value)"
               style="flex:1;padding:7px 10px;border:2px solid ${i===0?'#FFD700':'#e4e4f0'};border-radius:8px;font-size:13px;font-family:inherit;">
+            ${t.cruise?`<button onclick="toggleMemberAge('${m.id}')" title="${esc(memberAgeTip(t,m))}" style="flex:0 0 auto;padding:6px 9px;border-radius:8px;border:2px solid ${memberIsAdult(t,m)?'#c7d2fe':'#fcd34d'};background:${memberIsAdult(t,m)?'#eef2ff':'#fffbeb'};color:${memberIsAdult(t,m)?'#3730a3':'#92400e'};font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;">${memberIsAdult(t,m)?'🧑 Adult':'🧒 Kid'}</button>`:''}
             ${i>0?`<button onclick="removePartyMember(${i})" style="background:none;border:none;color:#bbb;cursor:pointer;font-size:18px;padding:0 4px;">×</button>`:''}
           </div>`;}).join('')}
         ${!(t.partyMembers||[]).length?`<div style="color:#bbb;font-size:13px;text-align:center;padding:10px;">No party members added yet.</div>`:''}
@@ -12163,12 +12408,12 @@ function buildSettings(t) {
 
     <div class="card">
       <div class="card-header">🚢 Cruise</div>
-      <div class="fg"><label class="lbl">Including a Cruise?</label>
+      ${t.cruiseOnly?`<div style="font-size:12.5px;color:#1e40af;font-weight:700;margin-bottom:10px;">🚢 Cruise-only trip</div>`:`<div class="fg"><label class="lbl">Including a Cruise?</label>
         <div class="toggle-group">
           <button class="tog-btn${t.cruise?' active':''}" onclick="patchTrip({cruise:true});render()">🚢 Yes, I'm cruising!</button>
           <button class="tog-btn${!t.cruise?' active':''}" onclick="patchTrip({cruise:false});render()">🏰 Just the parks</button>
         </div>
-      </div>
+      </div>`}
       ${t.cruise?`
         <div style="background:#dbeafe;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:700;color:#1e40af;margin-bottom:12px;">
           🛳️ Disney Cruise Line
@@ -12182,9 +12427,9 @@ function buildSettings(t) {
         </div>
         <div class="form-row">
           <div class="fg"><label class="lbl">⚓ Embarkation Date</label>
-            ${buildDP('dp-cruise-start',t.cruiseStartDate||'',"patchTrip({cruiseStartDate:this.value})")}</div>
+            ${buildDP('dp-cruise-start',t.cruiseStartDate||'',"setCruiseDate('cruiseStartDate',this.value)")}</div>
           <div class="fg"><label class="lbl">🏁 Disembarkation Date</label>
-            ${buildDP('dp-cruise-end',t.cruiseEndDate||'',"patchTrip({cruiseEndDate:this.value})")}</div>
+            ${buildDP('dp-cruise-end',t.cruiseEndDate||'',"setCruiseDate('cruiseEndDate',this.value)")}</div>
         </div>` : ''}
     </div>
 
@@ -12247,7 +12492,10 @@ function buildWiz1() {
   const isDLR = S.wizard.data.destination==='dlr';
   const isAulani = dest === 'aulani';
   const isDlp    = dest === 'dlp';
-  const suggs = isAulani
+  const isCruise = dest === 'cruise';
+  const suggs = isCruise
+    ? ['Disney Cruise 2027','Our Disney Cruise','Castaway Cay Getaway','Family Cruise 2027']
+    : isAulani
     ? ['Aulani 2026','Hawaii Family Trip','Aulani Vacation','Our Aulani Adventure']
     : isDlp
     ? ['Disneyland Paris 2026','Paris Disney Trip','Our Paris Adventure','Family Trip to DLP']
@@ -12255,12 +12503,12 @@ function buildWiz1() {
     : ['Disney 2026','Family Vacation 2026','Disney Anniversary Trip','Our Disney Adventure'];
   return `
     <div style="text-align:center;padding:8px 0 16px;">
-      <div style="font-size:52px;margin-bottom:10px;">${isAulani?'🌺':isDlp?'🇫🇷':isDLR?'🎡':'🏰'}</div>
+      <div style="font-size:52px;margin-bottom:10px;">${isCruise?'🚢':isAulani?'🌺':isDlp?'🇫🇷':isDLR?'🎡':'🏰'}</div>
       <div class="modal-h" style="font-size:22px;">Where are you headed?</div>
       <div class="modal-sub" style="font-size:14px;">Pick your destination — the planner will customize itself for your trip.</div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:20px;">
-      <button onclick="S.wizard.data.destination='wdw';S.wizard.data.name='';render()"
+      <button onclick="wizSetDest('wdw')"
         style="padding:18px 8px;border-radius:14px;border:3px solid ${isWDW?'#FFD700':'#e4e4f0'};
                background:${isWDW?'#1a1a5e':'#f9f9ff'};color:${isWDW?'#FFD700':'#555'};
                cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;transition:all .15s;">
@@ -12268,7 +12516,7 @@ function buildWiz1() {
         Walt Disney World
         <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:4px;">Orlando, Florida</div>
       </button>
-      <button onclick="S.wizard.data.destination='dlr';S.wizard.data.name='';render()"
+      <button onclick="wizSetDest('dlr')"
         style="padding:18px 8px;border-radius:14px;border:3px solid ${isDLR?'#ef4444':'#e4e4f0'};
                background:${isDLR?'#7f1d1d':'#f9f9ff'};color:${isDLR?'#fecaca':'#555'};
                cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;transition:all .15s;">
@@ -12276,7 +12524,7 @@ function buildWiz1() {
         Disneyland Resort
         <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:4px;">Anaheim, California</div>
       </button>
-      <button onclick="S.wizard.data.destination='dlp';S.wizard.data.name='';render()"
+      <button onclick="wizSetDest('dlp')"
         style="padding:18px 8px;border-radius:14px;border:3px solid ${isDlp?'#7c3aed':'#e4e4f0'};
                background:${isDlp?'#2e1065':'#f9f9ff'};color:${isDlp?'#c4b5fd':'#555'};
                cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;transition:all .15s;">
@@ -12284,7 +12532,7 @@ function buildWiz1() {
         Disneyland Paris
         <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:4px;">Marne-la-Vallée, France</div>
       </button>
-      <button onclick="S.wizard.data.destination='aulani';S.wizard.data.name='';render()"
+      <button onclick="wizSetDest('aulani')"
         style="padding:18px 8px;border-radius:14px;border:3px solid ${isAulani?'#0ea5e9':'#e4e4f0'};
                background:${isAulani?'#0c4a6e':'#f9f9ff'};color:${isAulani?'#7dd3fc':'#555'};
                cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;transition:all .15s;">
@@ -12292,9 +12540,17 @@ function buildWiz1() {
         Aulani Resort
         <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:4px;">Ko Olina, Hawaii</div>
       </button>
+      <button onclick="wizSetDest('cruise')"
+        style="grid-column:1/-1;padding:16px 8px;border-radius:14px;border:3px solid ${isCruise?'#38bdf8':'#e4e4f0'};
+               background:${isCruise?'#0b3b5e':'#f9f9ff'};color:${isCruise?'#bae6fd':'#555'};
+               cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;transition:all .15s;">
+        <div style="font-size:32px;margin-bottom:7px;">🚢</div>
+        Disney Cruise (cruise only)
+        <div style="font-size:10px;font-weight:600;opacity:.7;margin-top:4px;">Disney Cruise Line · no parks</div>
+      </button>
     </div>
     <div class="fg"><label class="lbl">Trip Name</label>
-      <input type="text" id="wiz-name" value="${esc(S.wizard.data.name||'')}" placeholder="${isAulani?'e.g. Aulani Family 2026':isDlp?'e.g. Disneyland Paris 2026':isDLR?'e.g. Disneyland 2026':'e.g. Family Disney 2026'}"
+      <input type="text" id="wiz-name" value="${esc(S.wizard.data.name||'')}" placeholder="${isCruise?'e.g. Disney Cruise 2027':isAulani?'e.g. Aulani Family 2026':isDlp?'e.g. Disneyland Paris 2026':isDLR?'e.g. Disneyland 2026':'e.g. Family Disney 2026'}"
              oninput="S.wizard.data.name=this.value"></div>
     <div>${suggs.map(s=>`<span class="chip${S.wizard.data.name===s?' sel':''}" onclick="setWizName('${s}')">${s}</span>`).join('')}</div>`;
 }
@@ -12307,6 +12563,7 @@ function buildWiz2() {
   return `
     <div class="modal-h">📅 Travel Dates</div>
     <div class="modal-sub">When is the magic happening?</div>
+    ${S.wizard.data.destination==='cruise'?`<div style="background:#eff6ff;border-radius:9px;padding:9px 12px;font-size:12px;color:#1e40af;font-weight:600;margin-bottom:12px;">🚢 These are your whole-trip dates. Include any travel day or the hotel night before you sail. You'll set the sail and return dates on the next step.</div>`:''}
 
     <div class="fg">
       <label class="lbl">Start Date (Arrival)</label>
@@ -12344,6 +12601,7 @@ function wizSetStartDate(val) {
 }
 
 function buildWiz3() {
+  if (S.wizard.data.destination === 'cruise') return buildWiz3Cruise();
   // Aulani trips skip cruise step
   if (S.wizard.data.destination === 'aulani') {
     return `
@@ -12375,7 +12633,7 @@ function buildWiz3() {
   const tripStart   = S.wizard.data.startDate || '';
   const tripEnd     = S.wizard.data.endDate   || '';
   const cruiseStart = S.wizard.data.cruiseStartDate || tripStart;
-  const cruiseEnd   = S.wizard.data.cruiseEndDate   || tripStart;
+  const cruiseEnd   = S.wizard.data.cruiseEndDate   || tripEnd;
 
   return `
     <div class="modal-h">🚢 Disney Cruise?</div>
@@ -12460,6 +12718,8 @@ function buildWiz4() {
             placeholder="${i===0?'Trip organizer (your name)':'Guest '+i+' name'}"
             oninput="S.wizard.data.partyMembers[${i}].name=this.value"
             style="flex:1;padding:8px 11px;border:2px solid ${i===0?'#FFD700':'#e4e4f0'};border-radius:8px;font-size:13px;font-family:inherit;color:#1a1a2e;outline:none;">
+          ${(S.wizard.data.destination==='cruise'||S.wizard.data.cruise)?`<button onclick="wizToggleAge(${i})" title="Adults (21+) count toward the drinks estimate"
+            style="flex:0 0 auto;padding:6px 9px;border-radius:8px;border:2px solid ${m.ageGroup==='kid'?'#fcd34d':'#c7d2fe'};background:${m.ageGroup==='kid'?'#fffbeb':'#eef2ff'};color:${m.ageGroup==='kid'?'#92400e':'#3730a3'};font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;">${m.ageGroup==='kid'?'🧒 Kid':'🧑 Adult'}</button>`:''}
           ${i>0?`<button onclick="wizRemoveMember(${i})"
             style="background:none;border:none;color:#bbb;cursor:pointer;font-size:20px;line-height:1;padding:0 4px;">×</button>`:''}
         </div>`;}).join('')}
@@ -12493,13 +12753,14 @@ function wizSetDiningStyle(key) {
 }
 
 function buildWiz5() {
-  const hasCruise  = !!S.wizard.data.cruise;
+  const isCruiseOnly = S.wizard.data.destination === 'cruise';
+  const hasCruise  = isCruiseOnly || !!S.wizard.data.cruise;
   const isAulani   = S.wizard.data.destination === 'aulani';
   const isDlp      = S.wizard.data.destination === 'dlp';
   const sym        = '$';
   const pseudoT    = { tripType: isDlp ? 'dlp' : 'wdw', eurUsdRate: DEFAULT_EUR_USD_RATE };
   if (!S.wizard.data.budgetItems) {
-    S.wizard.data.budgetItems = isAulani ? [
+    S.wizard.data.budgetItems = isCruiseOnly ? wizCruiseBudgetItems() : isAulani ? [
       {emoji:'🏨', name:'Hotel / Resort',         amount:4500, checked:true,  aulamiOnly:false},
       {emoji:'✈️', name:'Flights',                amount:2000, checked:true,  aulaniOnly:false},
       {emoji:'🍔', name:'Food & Dining',          amount:1800, checked:true,  aulaniOnly:false},
@@ -12537,18 +12798,22 @@ function buildWiz5() {
       {emoji:'🐾', name:'Dog Sitter',             amount:0,    checked:true,  cruiseOnly:false},
       {emoji:'💵', name:'Cash Tips',              amount:240,  checked:true,  cruiseOnly:false},
       {emoji:'🎭', name:'Extras',                 amount:300,  checked:true,  cruiseOnly:false},
-      {emoji:'🚢', name:'Cruise Line Tips',       amount:240,  checked:true,  cruiseOnly:true},
+      {emoji:'💵', name:'Crew Gratuities',        amount:0,    checked:true,  cruiseOnly:true, liveSource:'gratuity'},
+      {emoji:'🍸', name:'Drinks / Bar Tab',       amount:0,    checked:true,  cruiseOnly:true, liveSource:'drinks'},
       {emoji:'⚓', name:'Cruise Placeholder',     amount:250,  checked:true,  cruiseOnly:true},
     ];
   }
   const items = S.wizard.data.budgetItems;
+  // Cruise calculators: gratuities + drinks follow party / nights live
+  const _wcc = cruiseCalc(wizPseudoTrip());
+  items.forEach(it=>{ if(it.liveSource==='gratuity') it.amount=_wcc.tipTotal; if(it.liveSource==='drinks') it.amount=_wcc.drinkTotal; });
   // Filter: hide cruise-only items if no cruise
   const visible = items.map((item,i)=>({item,i})).filter(({item})=>!item.cruiseOnly||hasCruise);
   const total = visible.filter(({item})=>item.checked).reduce((s,{item})=>s+(item.amount||0),0);
   return `
     <div class="modal-h">💰 Budget Setup</div>
     <div class="modal-sub">Set up your initial budget categories (edit anytime later)</div>
-    ${(function(){
+    ${isCruiseOnly?`<div style="background:#eff6ff;border:2px solid #bfdbfe;border-radius:11px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#1e40af;">🧮 <b>Crew Gratuities</b> and <b>Drinks</b> are calculated from your party and cruise nights. You can change the rates later in the Budget tab.</div>`:(function(){
       const pty = Math.max(1, (S.wizard.data.partyMembers||[]).filter(m=>m&&m.name&&m.name.trim()).length || parseInt(S.wizard.data.partySize) || 2);
       const days = wizTripDays();
       const cur = S.wizard.data.diningStyle || 'mixed';
@@ -12578,10 +12843,12 @@ function buildWiz5() {
              border:2px solid ${item.checked?'#d0d0f0':'#eee'};">
           <input type="checkbox" ${item.checked?'checked':''} onchange="wizToggleCat(${i},this.checked)">
           <span style="font-size:17px;">${item.emoji}</span>
-          <span style="flex:1;font-weight:700;font-size:13px;">${item.name}${item.cruiseOnly?` <span style="font-size:10px;color:#2563eb;font-weight:500;">🚢 cruise</span>`:''}</span>
-          <input type="number" value="${item.amount}" min="0" ${item.checked?'':'disabled'}
+          <span style="flex:1;font-weight:700;font-size:13px;">${item.name}${item.cruiseOnly&&!isCruiseOnly?` <span style="font-size:10px;color:#2563eb;font-weight:500;">🚢 cruise</span>`:''}${item.liveSource==='gratuity'||item.liveSource==='drinks'?`<div style="font-size:10.5px;color:#2563eb;font-weight:600;">🧮 ${item.liveSource==='gratuity'?_wcc.nights+' nights × $'+_wcc.tipRate+' × '+_wcc.guests+' guest'+(_wcc.guests===1?'':'s'):_wcc.nights+' nights × $'+_wcc.drinkRate+' × '+_wcc.adults+' adult'+(_wcc.adults===1?'':'s')}</div>`:''}</span>
+          ${item.liveSource==='gratuity'||item.liveSource==='drinks'
+            ? `<span style="width:85px;text-align:right;font-size:13px;font-weight:800;color:#1e40af;">$${(item.amount||0).toLocaleString()}</span>`
+            : `<input type="number" value="${item.amount}" min="0" ${item.checked?'':'disabled'}
                  onchange="wizUpdCat(${i},parseInt(this.value)||0)"
-                 style="width:85px;padding:4px 8px;border:1px solid #e4e4f0;border-radius:6px;font-size:13px;font-family:inherit;">
+                 style="width:85px;padding:4px 8px;border:1px solid #e4e4f0;border-radius:6px;font-size:13px;font-family:inherit;">`}
           ${item.checked?eurHint(item.amount,pseudoT):''}
         </div>`).join('')}
     </div>
@@ -13253,7 +13520,7 @@ function updateDates(field,val) {
         // Keep existing assignment; just update dayNum
         return {...existing[day.date], dayNum:i+1};
       }
-      return day; // new day gets default
+      return t.cruiseOnly ? {...day, park: cruiseDayTypeFor(day.date, t.cruiseStartDate, t.cruiseEndDate)} : day; // new day gets default
     });
   }
   patchTrip(updates); render();
@@ -13589,6 +13856,11 @@ function wizNext() {
   const {step,data}=S.wizard;
   if (step===1&&!data.name?.trim()){alert('Please enter a trip name');return;}
   if (step===2&&(!data.startDate||!data.endDate)){alert('Please select start and end dates');return;}
+  if (step===3&&data.destination==='cruise'){
+    const cd=wizCruiseDates();
+    if(!cd.s||!cd.e||cd.e<=cd.s){alert('Please pick a sail date and a later return date');return;}
+    if(cd.s<data.startDate||cd.e>data.endDate){alert('Sail and return dates need to fall within your trip dates');return;}
+  }
   S.wizard.step++; render();
 }
 function wizToggleCat(i,v) { S.wizard.data.budgetItems[i].checked=v; render(); }
@@ -13626,7 +13898,12 @@ function createTrip() {
     parkDays=Math.max(0,totalDays-cruiseDays);
   }
 
-  const partyMembers=(data.partyMembers||[]).filter(m=>m.name&&m.name.trim()).map(m=>({id:uid(),name:m.name.trim(),emoji:m.emoji||'🧑'}));
+  const isCruiseOnly = data.destination==='cruise';
+  const sailing = isCruiseOnly || !!data.cruise;
+  const cStart = sailing ? (data.cruiseStartDate||start) : '';
+  const cEnd   = sailing ? (data.cruiseEndDate||end) : '';
+  if (isCruiseOnly) parkDays = 0;
+  const partyMembers=(data.partyMembers||[]).filter(m=>m.name&&m.name.trim()).map(m=>({id:uid(),name:m.name.trim(),emoji:m.emoji||'🧑',...(m.ageGroup?{ageGroup:m.ageGroup}:{})}));
   const partySize=Math.max(1,partyMembers.length);
   const cats=(data.budgetItems||[]).filter(i=>i.checked).map(i=>
     ({id:uid(),emoji:i.emoji,name:i.name,budgeted:i.amount||0,spent:0,transactions:[],dueDate:'',accountedFor:false,...(i.liveSource?{liveSource:i.liveSource}:{})}));
@@ -13639,8 +13916,8 @@ function createTrip() {
     mealRates: data.mealRates ? {...data.mealRates} : blankMealRates(),
     mealRatesMode: 'perperson',
     diningStyle: data.diningStyle || 'mixed',
-    cruise:data.cruise||false, cruiseStartDate:data.cruiseStartDate||'',
-    cruiseEndDate:data.cruiseEndDate||'',
+    cruise:sailing, cruiseOnly:isCruiseOnly, cruiseStartDate:cStart,
+    cruiseEndDate:cEnd,
     cruiseLine:'Disney Cruise Line', cruiseShip:data.cruiseShip||'',
     castawayStatus:data.castawayStatus||'First Timer',
     eurUsdRate: tripType==='dlp' ? DEFAULT_EUR_USD_RATE : undefined,
@@ -13655,6 +13932,11 @@ function createTrip() {
     parks: tripType==='aulani' ? [] : makeParkDays(start,end,parkDays,tripType),
     activityDays: tripType==='aulani' ? makeActivityDays(start,end) : [],
   };
+  if (isCruiseOnly) {
+    newTrip.parks = newTrip.parks.map(d=>({...d, park: cruiseDayTypeFor(d.date, cStart, cEnd)}));
+    newTrip.transportation.ground.option = 'Uber / Lyft';
+    newTrip.transportation.groundReturn.option = 'Uber / Lyft';
+  }
   S.trips.push(newTrip); S.currentTripId=newTrip.id;
   S.wizard={open:false,step:1,data:{}}; S.tab='itinerary';
   persist(); render();
@@ -14339,7 +14621,7 @@ render=function(){
 window.addEventListener('beforeunload',function(){if(SYNC.debounce){clearTimeout(SYNC.debounce);syncPushNow();}});
 
 // ═══ SELF-UPDATE CHECK ═══
-var SKIPPER_BUILD="2026-09-30-BROWNDUCK";
+var SKIPPER_BUILD="2026-12-13-CRUISEONLY";
 function checkForUpdate(){
   try{
     fetch(location.pathname+'?u='+Date.now(),{cache:'no-store'}).then(function(r){return r.text();}).then(function(txt){
